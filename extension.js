@@ -120,8 +120,14 @@ export default class VpnSwitchExtension extends Extension {
     enable() {
         helperPath = GLib.build_filenamev([this.path, 'vpn-switch-helper']);
         this._indicator = new VpnIndicator();
+        this._refreshId = 0;
+        this._minRefreshId = 0;
         Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
-        this._indicator.toggle.connect('refresh-requested', () => this._refresh());
+        this._indicator.toggle.connect('refresh-requested', () => {
+            // Discard polls started before the switch, even if they finish first.
+            this._minRefreshId = this._refreshId + 1;
+            this._refresh();
+        });
         this._refresh();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, POLL_SECONDS, () => {
             this._refresh();
@@ -132,8 +138,12 @@ export default class VpnSwitchExtension extends Extension {
     async _refresh() {
         const toggle = this._indicator?.toggle;
         if (!toggle || toggle._busy) return;
+        const id = ++this._refreshId;
         const [ts, nb] = await Promise.all([tailscaleUp(), netbirdUp()]);
-        if (!this._indicator || toggle._busy) return;
+        if (this._indicator?.toggle !== toggle || toggle._busy) return;
+        // A slow poll can finish after a newer result is already on screen.
+        if (id < this._minRefreshId) return;
+        this._minRefreshId = id;
         toggle.setActive(ts && nb ? 'both' : ts ? 'tailscale' : nb ? 'netbird' : 'off');
     }
 
